@@ -1,6 +1,12 @@
-"""Tests for Telegram update parsing and link extraction."""
+import urllib.error
+from unittest.mock import MagicMock, patch
 
-from ig_threads_telebot.telegram import parse_links, validate_update
+from ig_threads_telebot.telegram import (
+    extract_chat_id,
+    parse_links,
+    send_telegram_message,
+    validate_update,
+)
 
 
 class TestValidateUpdate:
@@ -99,3 +105,49 @@ class TestParseLinks:
     def test_threads_permalink_no_www(self):
         update = {"message": {"text": "https://threads.com/@user/post/AbC123"}}
         assert parse_links(update) == ["https://threads.com/@user/post/AbC123"]
+
+
+class TestExtractChatId:
+    def test_extract_from_message(self):
+        update = {"message": {"chat": {"id": 12345}, "text": "hello"}}
+        assert extract_chat_id(update) == 12345
+
+    def test_extract_from_channel_post(self):
+        update = {"channel_post": {"chat": {"id": -100123}, "text": "hello"}}
+        assert extract_chat_id(update) == -100123
+
+    def test_extract_missing(self):
+        assert extract_chat_id({}) is None
+        assert extract_chat_id({"message": {}}) is None
+
+
+class TestSendTelegramMessage:
+    @patch("urllib.request.urlopen")
+    def test_send_success(self, mock_urlopen):
+        mock_response = MagicMock()
+        mock_response.status = 200
+        mock_urlopen.return_value.__enter__.return_value = mock_response
+
+        res = send_telegram_message(123, "hello", token="fake-token")
+        assert res is True
+        mock_urlopen.assert_called_once()
+        req = mock_urlopen.call_args[0][0]
+        assert req.full_url == "https://api.telegram.org/botfake-token/sendMessage"
+
+    def test_send_no_token(self):
+        with patch.dict("os.environ", {}, clear=True):
+            res = send_telegram_message(123, "hello", token=None)
+            assert res is False
+
+    @patch("urllib.request.urlopen")
+    def test_send_http_error(self, mock_urlopen):
+        mock_urlopen.side_effect = urllib.error.HTTPError("url", 400, "Bad Request", {}, None)
+        res = send_telegram_message(123, "hello", token="fake-token")
+        assert res is False
+
+    @patch("urllib.request.urlopen")
+    def test_send_network_error(self, mock_urlopen):
+        mock_urlopen.side_effect = urllib.error.URLError("Connection refused")
+        res = send_telegram_message(123, "hello", token="fake-token")
+        assert res is False
+

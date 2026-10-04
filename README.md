@@ -25,6 +25,8 @@ Send any of the following as a message to the bot:
 |---------|--------|
 | `/archive` | Move S3 spreadsheet folders into the S3 `archive/` prefix (see [S3](#s3)). |
 | `/garchive` | Move every row labelled `DOWNLOADED` from the `stream` worksheet to the `archive` worksheet, then remove them from `stream`. |
+| `/statuscounts` | Return counts of items grouped by status (overall and by platform: `instagram`, `threads`) in the Google Sheet. |
+
 
 `/garchive` operates on the tabs named by `GOOGLE_STREAM_WORKSHEET_NAME` and
 `GOOGLE_ARCHIVE_WORKSHEET_NAME`. The `archive` worksheet is created on first use

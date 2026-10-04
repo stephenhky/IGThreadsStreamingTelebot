@@ -174,3 +174,116 @@ class TestMoveDownloadedToArchive:
         stream.clear.assert_called_once()
         written = stream.append_rows.call_args.args[0]
         assert written == [HEADER, pending, pending2]
+
+
+class TestGetStatusCounts:
+    def test_find_platform_column(self):
+        assert sheets._find_platform_column(["a", "platform", "b"]) == 1
+        assert sheets._find_platform_column(["A", "PLATFORM", "B"]) == 1
+        assert sheets._find_platform_column(["a", "b", "c"]) == 4
+
+    @patch("ig_threads_telebot.sheets._get_client")
+    def test_get_status_counts_aggregation(self, _get_client):
+        rows = [
+            HEADER,
+            ["t1", "url1", "r1", "user1", "instagram", "PENDING", "", ""],
+            ["t2", "url2", "r2", "user2", "instagram", "DOWNLOADED", "", ""],
+            ["t3", "url3", "r3", "user3", "threads", "PENDING", "", ""],
+            ["t4", "url4", "r4", "user4", "threads", "S3", "", ""],
+            ["t5", "url5", "r5", "user5", "instagram", "RENAMED", "", ""],
+            ["t6", "url6", "r6", "user6", "threads", "CUSTOM_STATUS", "", ""],
+            ["", "", "", "", "", "", "", ""],  # empty row ignored
+        ]
+        stream = _make_worksheet(rows)
+        sheet = MagicMock()
+        sheet.worksheet.return_value = stream
+        client = MagicMock()
+        client.open_by_key.return_value = sheet
+        _get_client.return_value = client
+
+        with patch.object(sheets, "_SPREADSHEET_ID", "sheet-id"):
+            counts = sheets.get_status_counts()
+
+        assert counts["total"] == 6
+        assert counts["overall"] == {
+            "PENDING": 2,
+            "DOWNLOADED": 1,
+            "S3": 1,
+            "RENAMED": 1,
+            "CUSTOM_STATUS": 1,
+        }
+        assert counts["by_platform"] == {
+            "instagram": {
+                "PENDING": 1,
+                "DOWNLOADED": 1,
+                "RENAMED": 1,
+            },
+            "threads": {
+                "PENDING": 1,
+                "S3": 1,
+                "CUSTOM_STATUS": 1,
+            },
+        }
+
+    @patch("ig_threads_telebot.sheets._get_client")
+    def test_get_status_counts_blank_and_unknown(self, _get_client):
+        rows = [
+            HEADER,
+            ["t1", "url1", "r1", "user1", "", "", "", ""],
+        ]
+        stream = _make_worksheet(rows)
+        sheet = MagicMock()
+        sheet.worksheet.return_value = stream
+        client = MagicMock()
+        client.open_by_key.return_value = sheet
+        _get_client.return_value = client
+
+        with patch.object(sheets, "_SPREADSHEET_ID", "sheet-id"):
+            counts = sheets.get_status_counts()
+
+        assert counts["total"] == 1
+        assert counts["overall"] == {"(blank)": 1}
+        assert counts["by_platform"] == {"unknown": {"(blank)": 1}}
+
+    @patch("ig_threads_telebot.sheets._get_client")
+    def test_get_status_counts_empty_worksheet(self, _get_client):
+        stream = _make_worksheet([])
+        sheet = MagicMock()
+        sheet.worksheet.return_value = stream
+        client = MagicMock()
+        client.open_by_key.return_value = sheet
+        _get_client.return_value = client
+
+        with patch.object(sheets, "_SPREADSHEET_ID", "sheet-id"):
+            counts = sheets.get_status_counts()
+
+        assert counts == {"total": 0, "overall": {}, "by_platform": {}}
+
+    def test_get_status_counts_missing_id_raises(self):
+        with patch.object(sheets, "_SPREADSHEET_ID", ""):
+            with pytest.raises(RuntimeError, match="GOOGLE_SPREADSHEET_ID"):
+                sheets.get_status_counts()
+
+
+class TestFormatStatusCounts:
+    def test_format_zero_rows(self):
+        msg = sheets.format_status_counts({"total": 0, "overall": {}, "by_platform": {}})
+        assert msg == "📊 Status Counts: No data rows found."
+
+    def test_format_with_data(self):
+        counts = {
+            "total": 3,
+            "overall": {"PENDING": 2, "DOWNLOADED": 1},
+            "by_platform": {
+                "instagram": {"PENDING": 1, "DOWNLOADED": 1},
+                "threads": {"PENDING": 1},
+            },
+        }
+        msg = sheets.format_status_counts(counts)
+        assert "📊 Status Counts" in msg
+        assert "Overall (Total: 3):" in msg
+        assert "• PENDING: 2" in msg
+        assert "• DOWNLOADED: 1" in msg
+        assert "Instagram (Total: 2):" in msg
+        assert "Threads (Total: 1):" in msg
+

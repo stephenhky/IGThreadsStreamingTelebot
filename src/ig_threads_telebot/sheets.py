@@ -145,6 +145,19 @@ def _find_status_column(header: list[str]) -> int:
     return 5
 
 
+def _find_platform_column(header: list[str]) -> int:
+    """Return the 0-based index of the ``platform`` column from the header.
+
+    Falls back to column index 4 (the 5th column), matching the layout written
+    by :func:`append_links`.
+    """
+    for idx, name in enumerate(header):
+        if name.strip().lower() == "platform":
+            return idx
+    return 4
+
+
+
 def _get_or_create_archive_sheet(sheet: Any, header: list[str]) -> tuple[Any, bool]:
     """Return the archive worksheet, creating it (with a header) if missing."""
     try:
@@ -220,3 +233,109 @@ def move_downloaded_to_archive() -> dict[str, int | bool]:
     logger.info("Removed %d DOWNLOADED row(s) from %r.", len(downloaded), _STREAM_WORKSHEET_NAME)
 
     return {"moved": len(downloaded), "archive_created": created}
+
+
+def get_status_counts(worksheet_name: str | None = None) -> dict[str, Any]:
+    """Calculate counts of each status overall and per platform.
+
+    Parameters
+    ----------
+    worksheet_name : str | None
+        Name of worksheet to query. Defaults to ``GOOGLE_STREAM_WORKSHEET_NAME`` (default: ``stream``).
+
+    Returns
+    -------
+    dict[str, Any]
+        Dictionary with:
+            - ``"total"``: int
+            - ``"overall"``: dict[str, int]
+            - ``"by_platform"``: dict[str, dict[str, int]]
+    """
+    if not _SPREADSHEET_ID:
+        raise RuntimeError("GOOGLE_SPREADSHEET_ID environment variable is not set.")
+
+    target = worksheet_name or _STREAM_WORKSHEET_NAME
+    client = _get_client()
+    sheet = client.open_by_key(_SPREADSHEET_ID)
+    ws = sheet.worksheet(target)
+
+    rows = ws.get_all_values()
+    if not rows or len(rows) <= 1:
+        logger.info("Worksheet %r has no data rows.", target)
+        return {"total": 0, "overall": {}, "by_platform": {}}
+
+    header = rows[0]
+    status_col = _find_status_column(header)
+    platform_col = _find_platform_column(header)
+
+    overall: dict[str, int] = {}
+    by_platform: dict[str, dict[str, int]] = {}
+    total = 0
+
+    for row in rows[1:]:
+        if not _row_has_data(row):
+            continue
+
+        status = row[status_col].strip() if status_col < len(row) else ""
+        if not status:
+            status = "(blank)"
+
+        platform = row[platform_col].strip().lower() if platform_col < len(row) else ""
+        if not platform:
+            platform = "unknown"
+
+        total += 1
+        overall[status] = overall.get(status, 0) + 1
+
+        if platform not in by_platform:
+            by_platform[platform] = {}
+        by_platform[platform][status] = by_platform[platform].get(status, 0) + 1
+
+    return {
+        "total": total,
+        "overall": overall,
+        "by_platform": by_platform,
+    }
+
+
+def format_status_counts(counts: dict[str, Any]) -> str:
+    """Format status counts into a human-readable text message."""
+    total = counts.get("total", 0)
+    if total == 0:
+        return "📊 Status Counts: No data rows found."
+
+    overall = counts.get("overall", {})
+    by_platform = counts.get("by_platform", {})
+
+    # Sort statuses: primary known statuses first, then others alphabetically
+    priority_order = ["PENDING", "S3", "RENAMED", "DOWNLOADED"]
+
+    def _sort_key(status: str) -> tuple[int, str]:
+        status_upper = status.upper()
+        if status_upper in priority_order:
+            return (0, priority_order.index(status_upper))
+        return (1, status)
+
+    lines = ["📊 Status Counts", ""]
+    lines.append(f"Overall (Total: {total}):")
+    for status in sorted(overall.keys(), key=_sort_key):
+        lines.append(f"• {status}: {overall[status]}")
+
+    # Sort platforms: instagram, threads first, then others
+    platform_order = ["instagram", "threads"]
+
+    def _platform_sort_key(platform: str) -> tuple[int, str]:
+        if platform in platform_order:
+            return (0, platform_order.index(platform))
+        return (1, platform)
+
+    for platform in sorted(by_platform.keys(), key=_platform_sort_key):
+        platform_stats = by_platform[platform]
+        plat_total = sum(platform_stats.values())
+        lines.append("")
+        lines.append(f"{platform.capitalize()} (Total: {plat_total}):")
+        for status in sorted(platform_stats.keys(), key=_sort_key):
+            lines.append(f"• {status}: {platform_stats[status]}")
+
+    return "\n".join(lines)
+

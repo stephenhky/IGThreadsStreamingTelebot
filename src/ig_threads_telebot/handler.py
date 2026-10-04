@@ -8,8 +8,18 @@ import os
 from typing import Any
 
 from ig_threads_telebot.s3 import archive_spreadsheet_folders
-from ig_threads_telebot.sheets import append_links, move_downloaded_to_archive
-from ig_threads_telebot.telegram import parse_links, validate_update
+from ig_threads_telebot.sheets import (
+    append_links,
+    format_status_counts,
+    get_status_counts,
+    move_downloaded_to_archive,
+)
+from ig_threads_telebot.telegram import (
+    extract_chat_id,
+    parse_links,
+    send_telegram_message,
+    validate_update,
+)
 
 logger = logging.getLogger(__name__)
 logger.setLevel(os.getenv("LOG_LEVEL", "INFO"))
@@ -46,6 +56,8 @@ def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             return _handle_archive()
         if command == "garchive":
             return _handle_garchive()
+        if command == "statuscounts":
+            return _handle_statuscounts(body)
 
         links = parse_links(body)
         if not links:
@@ -89,6 +101,30 @@ def _handle_garchive() -> dict[str, Any]:
     except Exception:
         logger.exception("GArchive failed due to unexpected error.")
         return _response(200, {"ok": False, "error": "garchive_failed"})
+
+
+def _handle_statuscounts(body: dict[str, Any]) -> dict[str, Any]:
+    logger.info("Handling /statuscounts command")
+    chat_id = extract_chat_id(body)
+    try:
+        counts = get_status_counts()
+        formatted_text = format_status_counts(counts)
+        sent = False
+        if chat_id is not None:
+            sent = send_telegram_message(chat_id, formatted_text, token=BOT_TOKEN)
+        logger.info("Status counts complete: %d total row(s), sent=%s.", counts["total"], sent)
+        return _response(200, {"ok": True, "counts": counts, "message_sent": sent})
+    except RuntimeError as exc:
+        logger.error("Statuscounts failed: %s", exc)
+        if chat_id is not None:
+            send_telegram_message(chat_id, f"Error getting status counts: {exc}", token=BOT_TOKEN)
+        return _response(200, {"ok": False, "error": str(exc)})
+    except Exception:
+        logger.exception("Statuscounts failed due to unexpected error.")
+        if chat_id is not None:
+            send_telegram_message(chat_id, "Failed to get status counts due to internal error.", token=BOT_TOKEN)
+        return _response(200, {"ok": False, "error": "statuscounts_failed"})
+
 
 
 def _extract_command(update: dict[str, Any]) -> str | None:

@@ -175,6 +175,30 @@ class TestMoveDownloadedToArchive:
         written = stream.append_rows.call_args.args[0]
         assert written == [HEADER, pending, pending2]
 
+    @patch("ig_threads_telebot.sheets._get_client")
+    def test_moves_removed_and_downloaded_rows(self, _get_client):
+        pending = ["t1", "url1", "r1", "user1", "instagram", "PENDING", "", ""]
+        dl = ["t2", "url2", "r2", "user2", "instagram", "DOWNLOADED", "", ""]
+        removed = ["t3", "url3", "r3", "user3", "threads", "REMOVED", "", ""]
+        removed_only = ["t4", "url4", "r4", "user4", "instagram", " REMOVED ", "", ""]
+        stream = _make_worksheet([HEADER, pending, dl, removed, removed_only])
+        archive = _make_worksheet([HEADER])
+
+        sheet = MagicMock()
+        sheet.worksheet.side_effect = {"stream": stream, "archive": archive}.get
+        client = MagicMock()
+        client.open_by_key.return_value = sheet
+        _get_client.return_value = client
+
+        with patch.object(sheets, "_SPREADSHEET_ID", "sheet-id"):
+            result = sheets.move_downloaded_to_archive()
+
+        assert result == {"moved": 3, "archive_created": False}
+        archive.append_rows.assert_called_once()
+        assert archive.append_rows.call_args.args[0] == [dl, removed, removed_only]
+        stream.clear.assert_called_once()
+        assert stream.append_rows.call_args.args[0] == [HEADER, pending]
+
 
 class TestGetStatusCounts:
     def test_find_platform_column(self):

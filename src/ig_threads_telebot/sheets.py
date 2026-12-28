@@ -26,6 +26,7 @@ _WORKSHEET_NAME = os.environ.get("GOOGLE_WORKSHEET_NAME", "Links")
 _STREAM_WORKSHEET_NAME = os.environ.get("GOOGLE_STREAM_WORKSHEET_NAME", "stream")
 _ARCHIVE_WORKSHEET_NAME = os.environ.get("GOOGLE_ARCHIVE_WORKSHEET_NAME", "archive")
 _DOWNLOADED_STATUS = os.environ.get("GOOGLE_DOWNLOADED_STATUS", "DOWNLOADED")
+_REMOVED_STATUS = os.environ.get("GOOGLE_REMOVED_STATUS", "REMOVED")
 
 # Service-account credentials can be provided as either:
 #   1. A path to a JSON key file  (GOOGLE_SA_KEY_FILE)
@@ -121,11 +122,11 @@ def _extract_username(url: str) -> str:
     return match.group(1) if match else ""
 
 
-def _status_matches_downloaded(row: list[str], status_col: int) -> bool:
-    """Return ``True`` when *row*'s status cell equals the downloaded label."""
+def _status_is_archivable(row: list[str], status_col: int) -> bool:
+    """Return ``True`` when *row*'s status cell is an archivable label (``DOWNLOADED`` or ``REMOVED``)."""
     if status_col >= len(row):
         return False
-    return row[status_col].strip() == _DOWNLOADED_STATUS
+    return row[status_col].strip() in {_DOWNLOADED_STATUS, _REMOVED_STATUS}
 
 
 def _row_has_data(row: list[str]) -> bool:
@@ -175,13 +176,13 @@ def _get_or_create_archive_sheet(sheet: Any, header: list[str]) -> tuple[Any, bo
 
 
 def move_downloaded_to_archive() -> dict[str, int | bool]:
-    """Move rows labelled ``DOWNLOADED`` from the *stream* worksheet to *archive*.
+    """Move rows labelled ``DOWNLOADED`` or ``REMOVED`` from *stream* to *archive*.
 
     Steps:
 
     1. Read all rows from the stream worksheet.
     2. Locate the ``status`` column from the header (falls back to column 6).
-    3. Select data rows whose status equals :data:`_DOWNLOADED_STATUS`.
+    3. Select data rows whose status equals :data:`_DOWNLOADED_STATUS` or :data:`_REMOVED_STATUS`.
     4. Append those rows to the archive worksheet (created if missing).
     5. Remove them from the stream worksheet, retaining the header.
 
@@ -216,23 +217,23 @@ def move_downloaded_to_archive() -> dict[str, int | bool]:
         status_col,
     )
 
-    downloaded = [r for r in rows[1:] if _status_matches_downloaded(r, status_col)]
-    kept = [r for r in rows[1:] if not _status_matches_downloaded(r, status_col) and _row_has_data(r)]
+    archivable = [r for r in rows[1:] if _status_is_archivable(r, status_col)]
+    kept = [r for r in rows[1:] if not _status_is_archivable(r, status_col) and _row_has_data(r)]
 
-    if not downloaded:
-        logger.info("No %r rows in stream – nothing to archive.", _DOWNLOADED_STATUS)
+    if not archivable:
+        logger.info("No %r or %r rows in stream – nothing to archive.", _DOWNLOADED_STATUS, _REMOVED_STATUS)
         return {"moved": 0, "archive_created": False}
 
     archive_ws, created = _get_or_create_archive_sheet(sheet, header)
-    archive_ws.append_rows(downloaded, value_input_option="USER_ENTERED")
-    logger.info("Appended %d DOWNLOADED row(s) to %r.", len(downloaded), _ARCHIVE_WORKSHEET_NAME)
+    archive_ws.append_rows(archivable, value_input_option="USER_ENTERED")
+    logger.info("Appended %d row(s) to %r.", len(archivable), _ARCHIVE_WORKSHEET_NAME)
 
     # Rewrite the stream without the moved rows (header retained).
     stream_ws.clear()
     stream_ws.append_rows([header] + kept, value_input_option="USER_ENTERED")
-    logger.info("Removed %d DOWNLOADED row(s) from %r.", len(downloaded), _STREAM_WORKSHEET_NAME)
+    logger.info("Removed %d row(s) from %r.", len(archivable), _STREAM_WORKSHEET_NAME)
 
-    return {"moved": len(downloaded), "archive_created": created}
+    return {"moved": len(archivable), "archive_created": created}
 
 
 def get_status_counts(worksheet_name: str | None = None) -> dict[str, Any]:

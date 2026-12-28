@@ -19,10 +19,10 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@v4
+        uses: aws-actions/configure-aws-credentials@v6
         with:
           # Option A: OIDC (recommended) — set up an IAM Identity Provider for GitHub Actions
           # role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
